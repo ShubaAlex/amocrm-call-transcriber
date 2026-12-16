@@ -4,6 +4,48 @@
 
 A service that automatically transcribes phone calls from AmoCRM (a CRM popular in Russia/CIS). For each call it posts a short summary and a readable, role-separated dialogue to the deal, and fills deal fields: product type, product name, area (m²), discount and manager. Nobody has to listen to the recording: everything discussed with the client is visible right in the deal card.
 
+**What appears in the deal** — a real call (in Russian), names and company replaced ([full note](docs/example_note.txt)):
+
+```text
+📞 Суть разговора:
+Клиент перезвонил по пропущенному вызову: нужен матовый однокомпонентный лак для паркета
+Berger, 15 литров. Оператор назвал цену 14 950 ₽ за 5 л, проверил остатки — лак есть на
+складе, привезут во вторник. Двухкомпонентный — около 40 000 ₽, грунтовка под
+однокомпонентный не обязательна. Клиент приедет в магазин, внесёт предоплату 50 % и
+посмотрит паркет под лаком, чтобы оценить оттенок.
+Товар: лак Berger однокомпонентный, матовый
+Количество: 15 л (3 банки по 5 л)
+Цена: 14 950 ₽ за 5 л
+Результат: клиент приедет в магазин, предоплата 50 %, доставка во вторник
+
+ДИАЛОГ
+──────────────────────────────
+
+Оператор
+│ Здравствуйте, это «Демо-Паркет». У нас пропущенный вызов с вашего номера.
+
+_________________________Клиент
+_________________________│ Да, здравствуйте. Подскажите, у вас есть матовый лак для паркета Berger?
+
+Оператор
+│ В магазине на полке нет, привозим со склада. Вам однокомпонентный или
+│ двухкомпонентный?
+
+_________________________Клиент
+_________________________│ Наверное, однокомпонентный. Сколько стоит и сколько ждать?
+
+Оператор
+│ Однокомпонентный Berger — 14 950 рублей за 5 литров. Какой объём нужен?
+
+_________________________Клиент
+_________________________│ 15 литров, матовый.
+
+Оператор
+│ Сейчас проверю остатки… На складе есть, привезём во вторник.
+
+…
+```
+
 In production at an online flooring store since June 2026. The current version is a modular LangGraph / LangChain application with tests; its behaviour was verified against the previous version on real data.
 
 ## Problem
