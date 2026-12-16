@@ -50,6 +50,7 @@ class RecordStatus:
     transcribed: bool             # у самой свежей записи уже есть расшифровка
     url: Optional[str]            # ссылка на самую свежую запись (None — записей нет)
     time: int = 0                 # created_at заметки с записью
+    duration: Optional[int] = None  # длительность звонка в секундах из заметки (None — АТС не передала)
 
 
 def latest_record(amo: Amo, lead_id: int) -> RecordStatus:
@@ -64,9 +65,17 @@ def latest_record(amo: Amo, lead_id: int) -> RecordStatus:
     for i, n in enumerate(notes):
         link = audio_link(n)
         if link:
-            last = (i, link, n.get("created_at", 0))
+            last = (i, link, n.get("created_at", 0), _duration(n))
     if last is None:
         return RecordStatus(False, None, 0)
-    i, link, t = last
+    i, link, t, dur = last
     done = any(is_transcription((n.get("params") or {}).get("text", "")) for n in notes[i + 1:])
-    return RecordStatus(done, link, t)
+    return RecordStatus(done, link, t, dur)
+
+
+def _duration(note: dict) -> Optional[int]:
+    try:
+        d = (note.get("params") or {}).get("duration")
+        return None if d in (None, "") else int(d)
+    except (TypeError, ValueError):
+        return None

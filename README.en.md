@@ -18,7 +18,7 @@ In production at an online flooring store since June 2026. The current version i
 - **Calls are processed automatically.** The full pipeline on a real recording takes about 16 seconds.
 - **Supervision without listening.** The head of sales reads the conversation like a chat transcript, with product, quantity, price and agreements up front.
 - **Deal fields come from the conversation.** Only empty fields are filled, and only with values that match the CRM's option lists, so manual input is never overwritten.
-- **Less wasted AI spend.** Log analysis showed that 90 of 115 paid transcriptions over 3 days were retries of the same empty recordings (silence, dial tones). An empty recording is now tried at most 3 times.
+- **Less wasted AI spend.** Log analysis showed that 90 of 115 paid transcriptions over 3 days were retries of the same empty recordings (silence, dial tones). Calls shorter than 5 seconds are now skipped for free using the duration from the AmoCRM note, and any other empty recording is tried at most 3 times.
 - **Works when an AI provider is down.** Both transcription and analysis have a fallback provider. If both fail, no error note is written to the CRM.
 
 ## How it works
@@ -26,7 +26,7 @@ In production at an online flooring store since June 2026. The current version i
 ```mermaid
 flowchart TD
     S([start]) --> F[find_record<br/>latest recording in deal and contacts]
-    F -->|already transcribed / no recordings /<br/>done / 3 empty attempts| E([end])
+    F -->|already transcribed / no recordings /<br/>done / call under 5 s / 3 empty attempts| E([end])
     F -->|transcript cached:<br/>only analysis failed last time| A
     F --> D[download<br/>5 retries]
     D -->|error| E
@@ -40,7 +40,9 @@ flowchart TD
     FF --> E
 ```
 
-- **Events.** The AmoCRM webhook plus a background scan of the "Unsorted" stage every 5 minutes, because the recording sometimes appears after the webhook. Deals go to a 3-worker queue, and a deal already in progress is never queued twice.
+`end` is the end of one run, not "call forgotten". If a run stops on an error or an empty transcript, the deal goes to a retry list (`state.json`) and runs through the graph again 5 minutes later: an empty recording at most 3 times, a failure until it succeeds, for up to 24 hours.
+
+- **Events.** The AmoCRM webhook, a background scan of the "Unsorted" stage every 5 minutes (the recording sometimes appears after the webhook), and the service's own retry list of deals whose run was cut short, so a deal already moved out of "Unsorted" is not lost when a provider fails. Deals go to a 3-worker queue, and a deal already in progress is never queued twice.
 - **Processing graph.** Each call runs through a LangGraph `StateGraph` ([app/graph.py](app/graph.py)). Every node updates its own part of `CallState`, and all branches are declared in one place. Graph state lives only for one run: no LangGraph checkpointer is used.
 - **Transcription.** `gpt-4o-mini-transcribe` via OpenRouter, falling back to ProxyAPI on any error.
 - **Analysis.** A LangChain chain, `prompt | ChatOpenAI(...).with_fallbacks([...]) | StrOutputParser()`, using DeepSeek V4 Flash.
@@ -51,7 +53,8 @@ flowchart TD
 
 | Problem | Solution |
 |---|---|
-| Empty recordings were re-transcribed every 5 minutes all day (90 of 115 paid calls in 3 days). | Per-recording attempt counter: give up after 3 empty results. Provider outages don't count as attempts. |
+| Empty recordings were re-transcribed every 5 minutes all day (90 of 115 paid calls in 3 days). | Two filters. A free one: calls shorter than 5 seconds (duration is in the AmoCRM note) are never downloaded or sent for transcription. Duration doesn't catch everything (a client may listen to the IVR and hang up), so a per-recording attempt counter gives up after 3 empty results. Provider outages don't count as attempts. |
+| The scan only sees the "Unsorted" stage. If a manager had already moved the deal on and a provider failed at that moment, the call would stay untranscribed and nobody would know. | A retry list of unfinished deals in `state.json`: a run that stops early adds the deal, a background task retries it every 5 minutes, success or a deliberate skip removes it. After 24 hours without success, a warning goes to the log. |
 | An AI provider ran out of credit, and the old version posted "analysis error" notes on every scan. | A fallback provider at every step. If both fail, the graph stops before writing, the deal is retried on the next scan, and the cached transcript is reused. |
 | Parallel processing hit the AmoCRM rate limit (7 req/s, HTTP 429). Notes that failed to load looked like "not transcribed", which would mean a duplicate. | A global 5 req/s throttle and retries for 429/5xx. If AmoCRM still fails, `AmoError` is raised and the deal is left untouched. |
 | The model emitted `**` and sometimes swapped client and operator. | Prompt rules (decide roles from the meaning of the whole call, no markdown) plus markdown stripping, validated on 6 past calls before rollout. |
@@ -64,7 +67,7 @@ flowchart TD
 cp .env.example .env        # AmoCRM and AI provider keys, deal field ids
 docker compose up -d --build
 curl localhost:8000/health
-pip install -r requirements.txt -r requirements-dev.txt && pytest -q   # 25 tests, no network
+pip install -r requirements.txt -r requirements-dev.txt && pytest -q   # 28 tests, no network
 ```
 
 `DRY_RUN=1` writes notes to `data/dry_run/` instead of the CRM. `GET /test-transcribe/{lead_id}` processes one deal immediately.

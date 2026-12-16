@@ -17,13 +17,14 @@ class State:
         self.in_progress = set()          # сделки, которые сейчас обрабатываются (только в памяти)
         self.done = {}                    # url записи -> время, когда заметка записана
         self.attempts = {}                # url записи -> {"n": попыток без результата, "t": время последней}
+        self.pending = {}                 # id сделки -> время первого сбоя: обработка оборвалась, повторяем сами
         self._load()
 
     def _load(self):
         try:
             with open(self.path) as f:
                 d = json.load(f)
-            self.done, self.attempts = d.get("done", {}), d.get("attempts", {})
+            self.done, self.attempts, self.pending = d.get("done", {}), d.get("attempts", {}), d.get("pending", {})
         except FileNotFoundError:
             pass
         except Exception as e:
@@ -36,7 +37,7 @@ class State:
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
         tmp = self.path + ".tmp"
         with open(tmp, "w") as f:
-            json.dump({"done": self.done, "attempts": self.attempts}, f)
+            json.dump({"done": self.done, "attempts": self.attempts, "pending": self.pending}, f)
         os.replace(tmp, self.path)
 
     def start(self, lead_id) -> bool:
@@ -68,6 +69,29 @@ class State:
             self.done[url] = time.time()
             self.attempts.pop(url, None)
             self._save()
+
+    def add_pending(self, lead_id):
+        with self.lock:
+            if str(lead_id) not in self.pending:
+                self.pending[str(lead_id)] = time.time()
+                self._save()
+
+    def drop_pending(self, lead_id):
+        with self.lock:
+            if self.pending.pop(str(lead_id), None) is not None:
+                self._save()
+
+    def pending_leads(self) -> list:
+        """Сделки на повтор. Те, что не получились за RETRY_HOURS, снимаются с предупреждением в логе."""
+        with self.lock:
+            cut = time.time() - config.RETRY_HOURS * 3600
+            expired = [k for k, t in self.pending.items() if t < cut]
+            for k in expired:
+                L.warning("Сделка %s: не удалось обработать за %d ч, больше не повторяю — проверьте вручную", k, config.RETRY_HOURS)
+                del self.pending[k]
+            if expired:
+                self._save()
+            return [int(k) for k in self.pending]
 
     def mark_failed(self, url: str) -> int:
         with self.lock:

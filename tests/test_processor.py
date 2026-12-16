@@ -90,3 +90,29 @@ def test_no_fields_when_analysis_failed(env, monkeypatch):
     monkeypatch.setattr(p, "fill_fields", lambda *a: (_ for _ in ()).throw(AssertionError("не должно вызываться")))
     fake["analysis"] = {"error": "down"}
     assert p.process(1)["status"] == "error"
+
+
+def test_short_call_skipped_without_download(env, monkeypatch):
+    p, amo, calls, fake = env
+    monkeypatch.setattr(notes, "latest_record", lambda a, lead: RecordStatus(False, URL, 1, 3))
+    monkeypatch.setattr(audio, "download", lambda url: pytest.fail("короткий звонок не скачиваем"))
+    r = p.process(1)
+    assert r["status"] == "skipped" and "короткий" in r["reason"]
+    assert calls == {"stt": 0, "llm": 0}
+
+
+def test_failed_lead_retried_until_done(env):
+    p, amo, calls, fake = env
+    fake["analysis"] = {"error": "502 provider down"}
+    assert p.process(5)["status"] == "error"
+    assert p.state.pending_leads() == [5]                     # повторим сами, даже если сделку увели из «Неразобранного»
+    fake["analysis"] = {"summary": "ok", "details": "", "improved_text": "Клиент: да"}
+    assert p.process(5)["status"] == "ok"
+    assert p.state.pending_leads() == []
+
+
+def test_pending_expires_after_retry_window(env, monkeypatch):
+    p, _, _, _ = env
+    p.state.add_pending(9)
+    p.state.pending[str(9)] -= config.RETRY_HOURS * 3600 + 1
+    assert p.state.pending_leads() == []                      # сдались, в логе предупреждение

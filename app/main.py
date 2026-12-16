@@ -34,7 +34,8 @@ async def lifespan(app: FastAPI):
     global proc
     proc = Processor()
     audio.cleanup_old_files()
-    tasks = [asyncio.create_task(every(config.CLEANUP_INTERVAL_SECONDS, audio.cleanup_old_files))]
+    tasks = [asyncio.create_task(every(config.CLEANUP_INTERVAL_SECONDS, audio.cleanup_old_files)),
+             asyncio.create_task(every(config.UNSORTED_SCAN_INTERVAL, proc.retry_pending, only_working_hours=True))]
     if config.UNSORTED_SCAN_ENABLED:
         tasks.append(asyncio.create_task(every(config.UNSORTED_SCAN_INTERVAL, proc.scan_unsorted, only_working_hours=True)))
     L.info("Старт: whisper=%s, deepseek=%s, потоков %d, скан Неразобранного %s, DRY_RUN=%s",

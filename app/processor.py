@@ -33,7 +33,8 @@ class Processor:
         try:
             self.process(lead_id)
         except AmoError as e:
-            L.warning("Сделка %s: AmoCRM не ответил (%s), повторю на следующем скане", lead_id, e)
+            self.state.add_pending(lead_id)
+            L.warning("Сделка %s: AmoCRM не ответил (%s), повторю позже", lead_id, e)
         except Exception:
             L.exception("Сделка %s: необработанная ошибка", lead_id)
         finally:
@@ -46,6 +47,10 @@ class Processor:
             self._graph = graph.build(self)
         s = self._graph.invoke({"lead_id": lead_id})
         out = {"status": s.get("status", "error"), "reason": s.get("reason", "")}
+        if out["status"] in ("error", "empty"):           # оборвалось — повторим сами, где бы сделка ни была
+            self.state.add_pending(lead_id)
+        else:                                               # ok или пропуск (готово, нет записи, короткий звонок, сдались)
+            self.state.drop_pending(lead_id)
         if out["status"] == "ok":
             out.update(transcription=s["raw"], analysis=s["analysis"], note=s["note"], fields=s.get("fields", {}))
         elif s.get("note"):
@@ -84,6 +89,14 @@ class Processor:
 
     def lead_for_call(self, contact_id) -> Optional[int]:
         return self.amo.active_lead_for_contact(contact_id)
+
+    def retry_pending(self) -> int:
+        """Повтор сделок, где обработка оборвалась. Скан «Неразобранного» таких не увидит, если сделку уже перенесли."""
+        ids = self.state.pending_leads()
+        queued = sum(self.submit(i) for i in ids)
+        if ids:
+            L.info("Повтор недоделанных: сделок %d, поставлено в очередь %d", len(ids), queued)
+        return queued
 
     def scan_unsorted(self) -> int:
         """Ставит в очередь все сделки из «Неразобранного»; проверка записи — уже в очереди."""

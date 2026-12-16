@@ -1,6 +1,6 @@
 """Обработка звонка как граф LangGraph.
 
-    find_record ─┬─(расшифровано / нет записи / уже обработано / сдались)──────────────► END
+    find_record ─┬─(расшифровано / нет записи / уже обработано / короче 5 с / сдались)─► END
                  ├─(текст уже есть в кэше: упал только анализ)──► analyze
                  └─► download ─(ошибка)─► END
                         └─► transcribe ─(пусто / ошибка)─► END
@@ -8,7 +8,8 @@
                                       └─► write_note ─(CRM не принял)─► END
                                              └─► fill_fields ─► END
 
-Каждый узел меняет только своё поле состояния, все переходы видны в одном месте (build)."""
+Каждый узел меняет только своё поле состояния, все переходы видны в одном месте (build).
+END — конец одного прогона. Если прогон оборвался (status error/empty), Processor ставит сделку в список повторов."""
 from typing import Optional, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -43,6 +44,8 @@ def build(proc):
             return {"status": "skipped", "reason": "запись уже обработана"}
         if proc.state.gave_up(rec.url):
             return {"status": "skipped", "reason": f"запись не распознаётся после {config.MAX_ATTEMPTS_PER_RECORD} попыток"}
+        if rec.duration is not None and rec.duration < config.MIN_CALL_SECONDS:   # бесплатно: не скачиваем и не платим за расшифровку
+            return {"status": "skipped", "reason": f"короткий звонок ({rec.duration} с)"}
         L.info("Сделка %s: новая запись %s", s["lead_id"], rec.url[:100])
         return {"url": rec.url, "raw": proc.transcripts.get(rec.url)}
 
