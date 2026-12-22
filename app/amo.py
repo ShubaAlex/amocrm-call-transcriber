@@ -1,5 +1,6 @@
 """Клиент AmoCRM API v4: только те запросы, что нужны сервису."""
 import threading
+from typing import Optional
 import time
 
 import requests
@@ -60,6 +61,31 @@ class Amo:
             "limit": 250,
         })
         return [x["id"] for x in self._embedded(data, "leads") if x.get("id")]
+
+    def call_notes(self, entity: str, since: int) -> list:
+        """Заметки о звонках (входящие и исходящие) сделок или контактов, изменённые начиная с since."""
+        out, page = [], 1
+        while True:
+            data = self._get(f"/{entity}/notes", **{
+                "filter[note_type][0]": "call_in", "filter[note_type][1]": "call_out",
+                "filter[updated_at][from]": since, "limit": 250, "page": page})
+            batch = self._embedded(data, "notes")
+            out += batch
+            if len(batch) < 250:
+                return out
+            page += 1
+
+    def lead_for_contact_call(self, contact_id) -> Optional[dict]:
+        """Сделка для звонка контакта: первая открытая; если открытых нет — самая свежая закрытая."""
+        leads = []
+        for item in self.links("contacts", contact_id):
+            if item.get("to_entity_type") == "leads":
+                lead = self.lead(item.get("to_entity_id"))
+                if lead and not lead.get("is_deleted"):
+                    if not lead.get("closed_at"):
+                        return lead
+                    leads.append(lead)
+        return max(leads, key=lambda l: l.get("closed_at") or 0, default=None)
 
     def lead(self, lead_id: int):
         return self._get(f"/leads/{lead_id}", **{"with": "contacts"})

@@ -18,6 +18,8 @@ class State:
         self.done = {}                    # url записи -> время, когда заметка записана
         self.attempts = {}                # url записи -> {"n": попыток без результата, "t": время последней}
         self.pending = {}                 # id сделки -> время первого сбоя: обработка оборвалась, повторяем сами
+        self.urls_in_progress = set()     # записи, которые сейчас расшифровываются (одна запись видна из нескольких сделок контакта)
+        self.calls_since = 0              # обход заметок о звонках: до какого updated_at уже просмотрено
         self._load()
 
     def _load(self):
@@ -25,6 +27,7 @@ class State:
             with open(self.path) as f:
                 d = json.load(f)
             self.done, self.attempts, self.pending = d.get("done", {}), d.get("attempts", {}), d.get("pending", {})
+            self.calls_since = d.get("calls_since", 0)
         except FileNotFoundError:
             pass
         except Exception as e:
@@ -37,7 +40,8 @@ class State:
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
         tmp = self.path + ".tmp"
         with open(tmp, "w") as f:
-            json.dump({"done": self.done, "attempts": self.attempts, "pending": self.pending}, f)
+            json.dump({"done": self.done, "attempts": self.attempts, "pending": self.pending,
+                       "calls_since": self.calls_since}, f)
         os.replace(tmp, self.path)
 
     def start(self, lead_id) -> bool:
@@ -51,6 +55,23 @@ class State:
     def finish(self, lead_id):
         with self.lock:
             self.in_progress.discard(lead_id)
+
+    def claim_url(self, url: str) -> bool:
+        """True — запись можно расшифровывать; False — её уже расшифровывают из другой сделки."""
+        with self.lock:
+            if url in self.urls_in_progress or url in self.done:
+                return False
+            self.urls_in_progress.add(url)
+            return True
+
+    def release_url(self, url: str):
+        with self.lock:
+            self.urls_in_progress.discard(url)
+
+    def set_calls_since(self, t: int):
+        with self.lock:
+            self.calls_since = t
+            self._save()
 
     def busy(self, lead_id) -> bool:
         with self.lock:

@@ -20,6 +20,7 @@ class Processor:
         self.pool = ThreadPoolExecutor(max_workers=config.MAX_WORKERS)
         self._graph = None
         self.transcripts = {}                 # url -> текст: если упал только анализ, повтор не платит за расшифровку
+        self._claimed = {}                    # id сделки -> запись, которую она сейчас расшифровывает
 
     def submit(self, lead_id) -> bool:
         """Ставит сделку в очередь, если она ещё не в работе. Сделка помечается занятой сразу,
@@ -40,12 +41,24 @@ class Processor:
         finally:
             self.state.finish(lead_id)
 
+    def claim_url(self, lead_id, url) -> bool:
+        """Занимает запись на время прогона: ту же запись контакта не расшифровываем параллельно из другой сделки."""
+        if not self.state.claim_url(url):
+            return False
+        self._claimed[lead_id] = url
+        return True
+
     def process(self, lead_id) -> dict:
         """Прогоняет сделку через граф (app/graph.py). Итог для логов и /test-transcribe: {"status": ..., ...}."""
         if self._graph is None:
             from . import graph
             self._graph = graph.build(self)
-        s = self._graph.invoke({"lead_id": lead_id})
+        try:
+            s = self._graph.invoke({"lead_id": lead_id})
+        finally:
+            url = self._claimed.pop(lead_id, None)
+            if url:
+                self.state.release_url(url)
         out = {"status": s.get("status", "error"), "reason": s.get("reason", "")}
         if out["status"] in ("error", "empty"):           # оборвалось — повторим сами, где бы сделка ни была
             self.state.add_pending(lead_id)
@@ -96,6 +109,38 @@ class Processor:
         queued = sum(self.submit(i) for i in ids)
         if ids:
             L.info("Повтор недоделанных: сделок %d, поставлено в очередь %d", len(ids), queued)
+        return queued
+
+    def scan_calls(self) -> int:
+        """Обход заметок о звонках по всей CRM, на любом этапе: звонки, которые не попали в «Неразобранное»
+        и не прислали вебхук. В закрытых сделках — только звонки не длиннее CLOSED_LEAD_MAX_CALL_SECONDS."""
+        now = int(time.time())
+        since = self.state.calls_since or now - config.CALL_SCAN_LOOKBACK_HOURS * 3600
+        found = [("leads", n) for n in self.amo.call_notes("leads", since - 60)]       # минута внахлёст
+        found += [("contacts", n) for n in self.amo.call_notes("contacts", since - 60)]
+        leads, skipped = {}, 0
+        for entity, n in found:
+            url = notes.audio_link(n)
+            dur = notes._duration(n)
+            if not url or self.state.is_done(url) or self.state.gave_up(url):
+                continue
+            if dur is not None and dur < config.MIN_CALL_SECONDS:
+                continue
+            if entity == "leads":
+                lead = self.amo.lead(n.get("entity_id"))
+            else:
+                lead = self.amo.lead_for_contact_call(n.get("entity_id"))
+            if not lead or lead.get("is_deleted"):
+                continue
+            if lead.get("closed_at") and dur is not None and dur > config.CLOSED_LEAD_MAX_CALL_SECONDS:
+                skipped += 1
+                continue
+            leads[lead["id"]] = True
+        queued = sum(self.submit(i) for i in leads)
+        self.state.set_calls_since(now)
+        if found:
+            L.info("Обход звонков: заметок %d, сделок к проверке %d, поставлено в очередь %d, длинных в закрытых пропущено %d",
+                   len(found), len(leads), queued, skipped)
         return queued
 
     def scan_unsorted(self) -> int:

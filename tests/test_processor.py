@@ -116,3 +116,56 @@ def test_pending_expires_after_retry_window(env, monkeypatch):
     p.state.add_pending(9)
     p.state.pending[str(9)] -= config.RETRY_HOURS * 3600 + 1
     assert p.state.pending_leads() == []                      # сдались, в логе предупреждение
+
+
+def test_same_record_not_transcribed_twice_from_two_leads(env):
+    p, amo, calls, fake = env
+    assert p.claim_url(1, URL) is True                        # запись контакта уже расшифровывается из сделки 1
+    r = p.process(2)                                          # та же запись из второй сделки того же контакта
+    assert r["status"] == "skipped" and "другой сделки" in r["reason"]
+    assert calls["stt"] == 0
+    p.state.release_url(URL)
+    assert p.process(2)["status"] == "ok"
+
+
+def test_claim_released_after_run(env):
+    p, amo, calls, fake = env
+    p.state.start(3)
+    p._run(3)
+    assert p.state.urls_in_progress == set() and not p.state.busy(3)
+
+
+class ScanAmo:
+    """Заметки о звонках: в открытой сделке, в контакте без открытых сделок, длинный звонок в закрытой, короткий."""
+    LEADS = {10: {"id": 10}, 20: {"id": 20, "closed_at": 1}, 30: {"id": 30, "closed_at": 1}}
+
+    def call_notes(self, entity, since):
+        if entity == "leads":
+            return [{"entity_id": 10, "params": {"link": "https://pbx/1", "duration": 60}},
+                    {"entity_id": 30, "params": {"link": "https://pbx/3", "duration": 900}},
+                    {"entity_id": 10, "params": {"link": "https://pbx/4", "duration": 2}}]
+        return [{"entity_id": 777, "params": {"link": "https://pbx/2", "duration": 120}}]
+
+    def lead(self, lead_id):
+        return self.LEADS.get(lead_id)
+
+    def lead_for_contact_call(self, contact_id):
+        return self.LEADS[20]
+
+
+def test_scan_calls_any_stage(tmp_path):
+    p = Processor(amo=ScanAmo(), state=State(str(tmp_path / "s.json")), dry_run=True)
+    got = []
+    p.submit = lambda i: got.append(i) or True
+    assert p.scan_calls() == 2
+    assert sorted(got) == [10, 20]                            # 30 — длинный звонок в закрытой сделке, 4 — короче 5 с
+    assert p.state.calls_since > 0
+
+
+def test_scan_calls_skips_done_records(tmp_path):
+    p = Processor(amo=ScanAmo(), state=State(str(tmp_path / "s.json")), dry_run=True)
+    p.state.mark_done("https://pbx/1")
+    got = []
+    p.submit = lambda i: got.append(i) or True
+    p.scan_calls()
+    assert got == [20]

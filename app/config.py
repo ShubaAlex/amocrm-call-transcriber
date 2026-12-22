@@ -56,6 +56,12 @@ UNSORTED_PIPELINE_ID = _int("UNSORTED_PIPELINE_ID", 0)
 UNSORTED_STATUS_ID = _int("UNSORTED_STATUS_ID", 0)
 UNSORTED_SCAN_INTERVAL = _int("UNSORTED_SCAN_INTERVAL", 300)
 UNSORTED_SCAN_ENABLED = _bool("UNSORTED_SCAN_ENABLED", True) and bool(UNSORTED_PIPELINE_ID and UNSORTED_STATUS_ID)
+# Обход заметок о звонках по всей CRM (любой этап, сделки и контакты): ловит звонки, которые не попали
+# в «Неразобранное» и не прислали вебхук
+CALL_SCAN_ENABLED = _bool("CALL_SCAN_ENABLED", True)
+CALL_SCAN_INTERVAL = _int("CALL_SCAN_INTERVAL", 300)
+CALL_SCAN_LOOKBACK_HOURS = _int("CALL_SCAN_LOOKBACK_HOURS", 24)     # с какого момента смотреть при самом первом обходе
+CLOSED_LEAD_MAX_CALL_SECONDS = _int("CLOSED_LEAD_MAX_CALL_SECONDS", 300)   # в закрытых сделках — только звонки не длиннее
 WORK_START_HOUR = 9
 WORK_END_HOUR = 22
 MSK = timezone(timedelta(hours=3))

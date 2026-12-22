@@ -38,9 +38,12 @@ async def lifespan(app: FastAPI):
              asyncio.create_task(every(config.UNSORTED_SCAN_INTERVAL, proc.retry_pending, only_working_hours=True))]
     if config.UNSORTED_SCAN_ENABLED:
         tasks.append(asyncio.create_task(every(config.UNSORTED_SCAN_INTERVAL, proc.scan_unsorted, only_working_hours=True)))
-    L.info("Старт: whisper=%s, deepseek=%s, потоков %d, скан Неразобранного %s, DRY_RUN=%s",
+    if config.CALL_SCAN_ENABLED:
+        tasks.append(asyncio.create_task(every(config.CALL_SCAN_INTERVAL, proc.scan_calls, only_working_hours=True)))
+    L.info("Старт: whisper=%s, deepseek=%s, потоков %d, скан Неразобранного %s, обход звонков %s, DRY_RUN=%s",
            config.WHISPER_MODEL, config.DEEPSEEK_MODEL, config.MAX_WORKERS,
-           f"каждые {config.UNSORTED_SCAN_INTERVAL} с" if config.UNSORTED_SCAN_ENABLED else "выключен", config.DRY_RUN)
+           f"каждые {config.UNSORTED_SCAN_INTERVAL} с" if config.UNSORTED_SCAN_ENABLED else "выключен",
+           f"каждые {config.CALL_SCAN_INTERVAL} с" if config.CALL_SCAN_ENABLED else "выключен", config.DRY_RUN)
     yield
     for t in tasks:
         t.cancel()
