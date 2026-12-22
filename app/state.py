@@ -20,6 +20,7 @@ class State:
         self.pending = {}                 # id сделки -> время первого сбоя: обработка оборвалась, повторяем сами
         self.urls_in_progress = set()     # записи, которые сейчас расшифровываются (одна запись видна из нескольких сделок контакта)
         self.calls_since = 0              # обход заметок о звонках: до какого updated_at уже просмотрено
+        self.report_week = ""             # неделя последнего отправленного отчёта (2026-W52)
         self._load()
 
     def _load(self):
@@ -28,6 +29,7 @@ class State:
                 d = json.load(f)
             self.done, self.attempts, self.pending = d.get("done", {}), d.get("attempts", {}), d.get("pending", {})
             self.calls_since = d.get("calls_since", 0)
+            self.report_week = d.get("report_week", "")
         except FileNotFoundError:
             pass
         except Exception as e:
@@ -41,7 +43,7 @@ class State:
         tmp = self.path + ".tmp"
         with open(tmp, "w") as f:
             json.dump({"done": self.done, "attempts": self.attempts, "pending": self.pending,
-                       "calls_since": self.calls_since}, f)
+                       "calls_since": self.calls_since, "report_week": self.report_week}, f)
         os.replace(tmp, self.path)
 
     def start(self, lead_id) -> bool:
@@ -71,6 +73,11 @@ class State:
     def set_calls_since(self, t: int):
         with self.lock:
             self.calls_since = t
+            self._save()
+
+    def set_report_week(self, week: str):
+        with self.lock:
+            self.report_week = week
             self._save()
 
     def busy(self, lead_id) -> bool:

@@ -62,6 +62,12 @@ CALL_SCAN_ENABLED = _bool("CALL_SCAN_ENABLED", True)
 CALL_SCAN_INTERVAL = _int("CALL_SCAN_INTERVAL", 300)
 CALL_SCAN_LOOKBACK_HOURS = _int("CALL_SCAN_LOOKBACK_HOURS", 24)     # с какого момента смотреть при самом первом обходе
 CLOSED_LEAD_MAX_CALL_SECONDS = _int("CLOSED_LEAD_MAX_CALL_SECONDS", 300)   # в закрытых сделках — только звонки не длиннее
+# Еженедельный отчёт владельцу в Telegram (бот-помощник): понедельник, час по Москве
+HELPER_BOT_TOKEN = os.getenv("HELPER_BOT_TOKEN")
+HELPER_OWNER_CHAT = os.getenv("HELPER_OWNER_CHAT")
+REPORT_ENABLED = _bool("REPORT_ENABLED", True)
+REPORT_WEEKDAY = _int("REPORT_WEEKDAY", 0)
+REPORT_HOUR = _int("REPORT_HOUR", 10)
 WORK_START_HOUR = 9
 WORK_END_HOUR = 22
 MSK = timezone(timedelta(hours=3))

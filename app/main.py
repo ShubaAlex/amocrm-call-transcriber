@@ -1,4 +1,4 @@
-"""HTTP-сервис: вебхук AmoCRM, /health, /test-transcribe/{lead_id} и фоновые задачи."""
+"""HTTP-сервис: вебхук AmoCRM, /health, /test-transcribe/{lead_id}, /weekly-report и фоновые задачи."""
 import asyncio
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime
@@ -7,7 +7,7 @@ from urllib.parse import parse_qs
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
 
-from . import audio, config, log, webhook
+from . import audio, config, log, report, webhook
 from .processor import Processor
 
 L = log.get("main")
@@ -38,6 +38,8 @@ async def lifespan(app: FastAPI):
              asyncio.create_task(every(config.UNSORTED_SCAN_INTERVAL, proc.retry_pending, only_working_hours=True))]
     if config.UNSORTED_SCAN_ENABLED:
         tasks.append(asyncio.create_task(every(config.UNSORTED_SCAN_INTERVAL, proc.scan_unsorted, only_working_hours=True)))
+    if config.REPORT_ENABLED:
+        tasks.append(asyncio.create_task(every(3600, lambda: report.weekly_tick(proc))))
     if config.CALL_SCAN_ENABLED:
         tasks.append(asyncio.create_task(every(config.CALL_SCAN_INTERVAL, proc.scan_calls, only_working_hours=True)))
     L.info("Старт: whisper=%s, deepseek=%s, потоков %d, скан Неразобранного %s, обход звонков %s, DRY_RUN=%s",
@@ -89,6 +91,14 @@ async def health():
         "work_hours": f"{config.WORK_START_HOUR}:00 - {config.WORK_END_HOUR}:00 MSK",
         "dry_run": config.DRY_RUN,
     }
+
+
+@app.get("/weekly-report")
+async def weekly_report(days: int = 7, send: bool = False):
+    """Текст еженедельного отчёта; send=1 — ещё и отправить владельцу. Наружу (nginx) не открыт."""
+    text = await asyncio.to_thread(lambda: report.render(report.collect(proc, days)))
+    sent = await asyncio.to_thread(report.send, text) if send else False
+    return Response(text + ("\n\n[отправлено]" if sent else ""), media_type="text/plain; charset=utf-8")
 
 
 @app.get("/test-transcribe/{lead_id}")
