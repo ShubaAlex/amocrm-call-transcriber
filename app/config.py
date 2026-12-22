@@ -27,7 +27,7 @@ OPENROUTER_KEY = os.getenv("OPENROUTER_KEY")
 OPENROUTER_STT_URL = os.getenv("OPENROUTER_STT_URL", "https://openrouter.ai/api/v1/audio/transcriptions")
 OPENROUTER_STT_MODEL = os.getenv("OPENROUTER_STT_MODEL", "openai/gpt-4o-mini-transcribe")
 WHISPER_API_KEY = os.getenv("WHISPER_API_KEY")
-WHISPER_BASE_URL = os.getenv("WHISPER_BASE_URL", "https://api.proxyapi.ru/openai/v1")
+WHISPER_BASE_URL = os.getenv("WHISPER_BASE_URL", "https://api.proxyapi.ru/v1")
 WHISPER_MODEL = os.getenv("WHISPER_MODEL", "gpt-4o-mini-transcribe")
 
 # Анализ звонка: DeepSeek через KodikRouter
